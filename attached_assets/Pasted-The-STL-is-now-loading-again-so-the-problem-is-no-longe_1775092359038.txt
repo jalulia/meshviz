@@ -1,0 +1,64 @@
+The STL is now loading again, so the problem is no longer loading or visibility.
+
+The current issue is that the style and edge controls are not producing a true diagrammatic render in the viewport. The output is still mostly a flat gray mesh preview. The UI state changes, but the visual result barely changes.
+
+I want a focused debug pass on the rendering/compositing pipeline.
+
+Please investigate and prove the following:
+
+1. Are silhouette edges and feature edges actually being drawn to the viewport?
+- Not just counted in debug output
+- I need confirmation that they are visibly rendered on top of the mesh
+- Add temporary extreme debug styling:
+  - silhouette = bright red, 6px
+  - feature edges = bright blue, 3px
+- This is only for diagnosis
+- If I still cannot see them clearly, then they are not being composited correctly
+
+2. What is the draw order?
+Please verify the actual visual stack in the viewport:
+- background
+- grid
+- base mesh
+- silhouette edges
+- feature edges
+I suspect the gray mesh pass is dominating or redrawing over the edge overlay.
+
+3. Are the toggles actually hooked to redraw?
+Please prove that changing these causes a visible redraw:
+- silhouette on/off
+- feature edges on/off
+- threshold
+- line weights
+- face fill on/off
+
+4. Separate preview modes clearly
+Add temporary explicit debug modes:
+- Base Mesh Only
+- Silhouette Only
+- Feature Edges Only
+- Diagram Composite
+I want to isolate whether each layer works independently.
+
+5. Reduce the base mesh’s role in diagram preview
+For true diagram preview:
+- base mesh should be hidden or extremely faint
+- edges should dominate
+- if edges are not available, then fallback to gray mesh
+But do not let the fallback gray mesh masquerade as diagram output
+
+6. Confirm whether the edge pass is viewport-only or export-only
+I need to know whether the extracted edges are:
+- actually rendered into the live viewport
+or
+- only used for export data generation
+
+Before coding:
+briefly state which you think is most likely:
+- edge layers not drawn visibly
+- wrong draw order / compositing
+- stale redraw wiring
+- viewport is showing fallback mesh instead of real diagram preview
+
+After coding:
+tell me exactly what the edge pass is doing now, and what the viewport is actually rendering.

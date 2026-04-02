@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '@/lib/store';
+import type { Edge } from '@/lib/types';
 
 export interface ViewportDebugInfo {
   meshLoaded: boolean;
@@ -23,6 +24,8 @@ export interface ViewportHandle {
   frameMesh: () => void;
   triggerExtract: () => void;
   getDebugInfo: () => ViewportDebugInfo;
+  updateEdgeLines: (edges: Edge[], debugMode: boolean) => void;
+  clearEdgeLines: () => void;
 }
 
 interface ViewportProps {
@@ -52,6 +55,7 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest, 
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const geometryRef = useRef<THREE.BufferGeometry | null>(null);
+  const edgeLinesGroupRef = useRef<THREE.Group | null>(null);
 
   const { composition, style } = useStore();
 
@@ -60,6 +64,71 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest, 
       ? perspCamRef.current!
       : orthoCamRef.current!;
   }, [composition.projection]);
+
+  const clearEdgeLinesImpl = useCallback(() => {
+    if (!sceneRef.current) return;
+    if (edgeLinesGroupRef.current) {
+      sceneRef.current.remove(edgeLinesGroupRef.current);
+      edgeLinesGroupRef.current.traverse((obj) => {
+        if (obj instanceof THREE.LineSegments) {
+          obj.geometry.dispose();
+          (obj.material as THREE.LineBasicMaterial).dispose();
+        }
+      });
+      edgeLinesGroupRef.current = null;
+    }
+  }, []);
+
+  const updateEdgeLinesImpl = useCallback((edges: Edge[], debugMode: boolean) => {
+    if (!sceneRef.current) return;
+    clearEdgeLinesImpl();
+
+    const currentStyle = useStore.getState().style;
+    const group = new THREE.Group();
+
+    const silEdges = edges.filter(e => e.type === 'silhouette');
+    const featEdges = edges.filter(e => e.type === 'feature');
+
+    // Silhouette lines
+    if (currentStyle.showSilhouetteEdges && silEdges.length > 0) {
+      const pts: number[] = [];
+      for (const e of silEdges) { pts.push(...e.start, ...e.end); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: debugMode ? '#ff2222' : currentStyle.strokeColor,
+        linewidth: 1, // WebGL only supports linewidth=1 on most GPUs
+      });
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.name = 'silhouette';
+      group.add(lines);
+    }
+
+    // Feature lines
+    if (currentStyle.showFeatureEdges && featEdges.length > 0) {
+      const pts: number[] = [];
+      for (const e of featEdges) { pts.push(...e.start, ...e.end); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: debugMode ? '#2255ff' : currentStyle.strokeColor,
+        linewidth: 1,
+      });
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.name = 'feature';
+      group.add(lines);
+    }
+
+    sceneRef.current.add(group);
+    edgeLinesGroupRef.current = group;
+
+    console.log('[Viewport] Edge lines updated in 3D scene:', {
+      silhouette: silEdges.length,
+      feature: featEdges.length,
+      debugMode,
+      groupChildren: group.children.length,
+    });
+  }, [clearEdgeLinesImpl]);
 
   const frameMeshImpl = useCallback(() => {
     if (!perspCamRef.current || !orthoCamRef.current || !controlsRef.current) return;
@@ -97,7 +166,9 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest, 
     frameMesh: frameMeshImpl,
     triggerExtract: () => onExtractRequest?.(),
     getDebugInfo: getDebugInfoImpl,
-  }), [frameMeshImpl, getDebugInfoImpl, getActiveCamera, onExtractRequest]);
+    updateEdgeLines: updateEdgeLinesImpl,
+    clearEdgeLines: clearEdgeLinesImpl,
+  }), [frameMeshImpl, getDebugInfoImpl, getActiveCamera, onExtractRequest, updateEdgeLinesImpl, clearEdgeLinesImpl]);
 
   // Setup scene once
   useEffect(() => {

@@ -9,7 +9,9 @@ interface PreviewCanvasProps {
   geometry: THREE.BufferGeometry | null;
   camera: THREE.Camera | null;
   meshMatrix: THREE.Matrix4;
-  onEdgesExtracted?: (silhouetteCount: number, featureCount: number) => void;
+  onEdgesExtracted?: (edges: Edge[]) => void;
+  debugMode?: boolean;
+  layerMode?: 'composite' | 'mesh-only' | 'silhouette-only' | 'feature-only';
 }
 
 function projectVertex(
@@ -31,7 +33,9 @@ function projectVertex(
   };
 }
 
-export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExtracted }: PreviewCanvasProps) {
+export default function PreviewCanvas({
+  geometry, camera, meshMatrix, onEdgesExtracted, debugMode = false, layerMode = 'composite'
+}: PreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { style, composition } = useStore();
 
@@ -45,15 +49,12 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
       setEdges([]);
       return;
     }
-    // extractEdges is the slow operation — runs only when threshold/geometry/camera changes
     const extracted = extractEdges(geometry, camera, style.smoothAngleThreshold, meshMatrix);
     setEdges(extracted);
-    // Report counts to debug panel
+    onEdgesExtracted?.(extracted);
     const sil = extracted.filter(e => e.type === 'silhouette').length;
     const feat = extracted.filter(e => e.type === 'feature').length;
-    onEdgesExtracted?.(sil, feat);
     console.log('[PreviewCanvas] Edges extracted:', { silhouette: sil, feature: feat, threshold: style.smoothAngleThreshold });
-    // Intentionally EXCLUDING other style props — they don't affect which edges are extracted
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geometry, camera, meshMatrix, style.smoothAngleThreshold]);
 
@@ -82,8 +83,8 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
     const ctx = canvas.getContext('2d')!;
     ctx.scale(dpr, dpr);
 
-    // Background
-    ctx.fillStyle = style.background;
+    // In debug mode: white background always so edges read clearly
+    ctx.fillStyle = debugMode ? '#ffffff' : style.background;
     ctx.fillRect(0, 0, displayW, displayH);
 
     const fitScale = Math.min(displayW / width, displayH / height);
@@ -94,13 +95,30 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
     ctx.translate(offsetX, offsetY);
     ctx.scale(fitScale, fitScale);
 
+    // Determine what to draw based on layerMode
+    const drawMesh    = layerMode === 'composite' || layerMode === 'mesh-only';
+    const drawFeature = (layerMode === 'composite' || layerMode === 'feature-only') && !debugMode
+                        || (debugMode && layerMode !== 'silhouette-only');
+    const drawSil     = (layerMode === 'composite' || layerMode === 'silhouette-only') && !debugMode
+                        || (debugMode && layerMode !== 'feature-only');
+
+    // Debug: label the mode
+    if (debugMode) {
+      ctx.restore();
+      ctx.save();
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = '#ff0000';
+      ctx.fillText(`[DEBUG] ${layerMode.toUpperCase()} | SIL:${edges.filter(e=>e.type==='silhouette').length} FEAT:${edges.filter(e=>e.type==='feature').length}`, 4, 12);
+      ctx.restore();
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(fitScale, fitScale);
+    }
+
     // ── Pass 1: Face fill ──────────────────────────────────────────────────
-    // Preview uses a FAST path: project a capped number of triangles.
-    // The accurate per-triangle fill is reserved for SVG export.
-    if (style.faceFill === 'solid' && geometry) {
+    if (drawMesh && style.faceFill === 'solid' && geometry) {
       const position = geometry.getAttribute('position');
       const faceCount = position.count / 3;
-      // Cap preview fill at 20K triangles to keep preview responsive
       const step = faceCount > 20000 ? Math.ceil(faceCount / 20000) : 1;
 
       ctx.fillStyle = style.fillColor;
@@ -115,7 +133,6 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
         const b = projectVertex(bx, by, bz, meshMatrix, camera, width, height);
         const c = projectVertex(cx, cy, cz, meshMatrix, camera, width, height);
 
-        // Backface cull
         const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if (cross >= 0) continue;
 
@@ -127,13 +144,14 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
       ctx.fill('nonzero');
     }
 
-    // ── Pass 2: Feature edges (lighter, underneath silhouette) ─────────────
-    if (style.showFeatureEdges && edges.length > 0) {
-      ctx.strokeStyle = style.strokeColor;
-      ctx.lineWidth = style.featureWeight;
+    // ── Pass 2: Feature edges ─────────────────────────────────────────────
+    const showFeat = debugMode ? true : style.showFeatureEdges;
+    if (drawFeature && showFeat && edges.length > 0) {
+      ctx.strokeStyle = debugMode ? '#2255ff' : style.strokeColor;
+      ctx.lineWidth   = debugMode ? 3 : style.featureWeight;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.globalAlpha = 0.75;
+      ctx.globalAlpha = debugMode ? 1 : 0.75;
       ctx.beginPath();
       for (const edge of edges) {
         if (edge.type !== 'feature') continue;
@@ -145,10 +163,11 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
       ctx.globalAlpha = 1;
     }
 
-    // ── Pass 3: Silhouette edges (heaviest, on top) ─────────────────────────
-    if (style.showSilhouetteEdges && edges.length > 0) {
-      ctx.strokeStyle = style.strokeColor;
-      ctx.lineWidth = style.silhouetteWeight;
+    // ── Pass 3: Silhouette edges ─────────────────────────────────────────
+    const showSil = debugMode ? true : style.showSilhouetteEdges;
+    if (drawSil && showSil && edges.length > 0) {
+      ctx.strokeStyle = debugMode ? '#ff2222' : style.strokeColor;
+      ctx.lineWidth   = debugMode ? 6 : style.silhouetteWeight;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -163,12 +182,12 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExt
 
     ctx.restore();
 
-    // Thin diagram frame
-    ctx.strokeStyle = 'rgba(0,0,0,0.06)';
-    ctx.lineWidth = 1;
+    // Diagram frame
+    ctx.strokeStyle = debugMode ? '#ff000044' : 'rgba(0,0,0,0.06)';
+    ctx.lineWidth = debugMode ? 2 : 1;
     ctx.strokeRect(offsetX + 0.5, offsetY + 0.5, width * fitScale - 1, height * fitScale - 1);
 
-  }, [edges, camera, meshMatrix, style, composition, geometry]);
+  }, [edges, camera, meshMatrix, style, composition, geometry, debugMode, layerMode]);
 
   useEffect(() => {
     draw();

@@ -7,8 +7,10 @@ import CompositionPanel from '@/components/CompositionPanel';
 import ExportPanel from '@/components/ExportPanel';
 import PreviewCanvas from '@/components/PreviewCanvas';
 import { useStore } from '@/lib/store';
+import type { Edge } from '@/lib/types';
 
 type Tab = 'style' | 'composition' | 'export';
+type LayerMode = 'composite' | 'mesh-only' | 'silhouette-only' | 'feature-only';
 
 export default function App() {
   const viewportRef = useRef<ViewportHandle>(null);
@@ -20,6 +22,8 @@ export default function App() {
   const [showDebug, setShowDebug] = useState(false);
   const [debugInfo, setDebugInfo] = useState<ViewportDebugInfo | null>(null);
   const [edgeCounts, setEdgeCounts] = useState({ silhouette: 0, feature: 0, lastRedraw: '' });
+  const [debugEdgeMode, setDebugEdgeMode] = useState(false);
+  const [layerMode, setLayerMode] = useState<LayerMode>('composite');
 
   const { meshLoaded, meshName, focusMode, setFocusMode, composition } = useStore();
 
@@ -42,13 +46,17 @@ export default function App() {
     }
   }, []);
 
-  const handleEdgesExtracted = useCallback((silhouette: number, feature: number) => {
+  const handleEdgesExtracted = useCallback((edges: Edge[]) => {
+    const sil = edges.filter(e => e.type === 'silhouette');
+    const feat = edges.filter(e => e.type === 'feature');
     setEdgeCounts({
-      silhouette,
-      feature,
+      silhouette: sil.length,
+      feature: feat.length,
       lastRedraw: new Date().toLocaleTimeString(),
     });
-  }, []);
+    // Push edges into the 3D viewport as LineSegments so they're visible in-scene
+    viewportRef.current?.updateEdgeLines(edges, debugEdgeMode);
+  }, [debugEdgeMode]);
 
   // Re-extract when camera or composition changes
   useEffect(() => {
@@ -56,12 +64,20 @@ export default function App() {
       const id = setTimeout(handleExtract, 100);
       return () => clearTimeout(id);
     }
+    return undefined;
   }, [meshLoaded, handleExtract, composition.projection, composition.cameraPreset]);
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'style', label: 'Style' },
     { id: 'composition', label: 'Camera' },
     { id: 'export', label: 'Export' },
+  ];
+
+  const layerButtons: { id: LayerMode; label: string }[] = [
+    { id: 'composite', label: 'ALL' },
+    { id: 'mesh-only', label: 'MESH' },
+    { id: 'silhouette-only', label: 'SIL' },
+    { id: 'feature-only', label: 'FEAT' },
   ];
 
   return (
@@ -165,7 +181,7 @@ export default function App() {
                 <DropZone onFile={handleFile} />
               )}
               <div className="absolute bottom-2 left-3 text-[9px] text-black/30 uppercase tracking-widest pointer-events-none">
-                3D Viewport
+                3D Viewport — edges render as LineSegments here
               </div>
               {meshLoaded && (
                 <div className="absolute top-2 right-3">
@@ -193,7 +209,7 @@ export default function App() {
               )}
             </div>
 
-            {/* 2D Preview canvas */}
+            {/* 2D Preview canvas — THIS IS THE DIAGRAM OUTPUT */}
             {meshLoaded && (
               <div className="flex-1 relative border-t border-border bg-[#f8f8f8]">
                 <PreviewCanvas
@@ -202,9 +218,11 @@ export default function App() {
                   camera={camera}
                   meshMatrix={meshMatrix}
                   onEdgesExtracted={handleEdgesExtracted}
+                  debugMode={debugEdgeMode}
+                  layerMode={layerMode}
                 />
                 <div className="absolute bottom-2 left-3 text-[9px] text-muted-foreground/60 uppercase tracking-widest pointer-events-none">
-                  Diagram Preview
+                  Diagram Preview — actual output
                 </div>
                 <button
                   className="absolute top-2 right-3 text-[9px] text-muted-foreground/60 hover:text-muted-foreground uppercase tracking-wide"
@@ -221,8 +239,8 @@ export default function App() {
       {/* Debug panel */}
       {showDebug && (
         <div className="fixed bottom-0 left-56 right-0 z-40 border-t border-border bg-card font-mono text-[9px]">
-          <div className="flex items-center gap-4 px-3 py-2 overflow-x-auto whitespace-nowrap">
-            <span className="text-muted-foreground uppercase tracking-widest font-bold">Debug</span>
+          <div className="flex items-center gap-3 px-3 py-2 overflow-x-auto whitespace-nowrap">
+            <span className="text-muted-foreground uppercase tracking-widest font-bold">DBG</span>
             <span>
               mesh: <span className={debugInfo?.meshLoaded ? 'text-green-600' : 'text-red-600'}>
                 {debugInfo?.meshLoaded ? 'YES' : 'NO'}
@@ -231,26 +249,70 @@ export default function App() {
             <span>tris: <span className="text-foreground">{debugInfo?.triangleCount.toLocaleString() ?? '—'}</span></span>
             <span>bbox: <span className="text-foreground">{debugInfo?.bboxSize ?? '—'}</span></span>
             <span>camDist: <span className="text-foreground">{debugInfo?.cameraDistance.toFixed(2) ?? '—'}</span></span>
+            <span>visible: <span className={debugInfo?.meshVisible ? 'text-green-600' : 'text-red-600'}>{debugInfo?.meshVisible ? 'YES' : 'NO'}</span></span>
+
+            <span className="text-muted-foreground/40">|</span>
+
             <span>
-              visible: <span className={debugInfo?.meshVisible ? 'text-green-600' : 'text-red-600'}>
-                {debugInfo?.meshVisible ? 'YES' : 'NO'}
-              </span>
+              sil: <span className={edgeCounts.silhouette > 0 ? 'text-green-600 font-bold' : 'text-red-600 font-bold'}>{edgeCounts.silhouette}</span>
             </span>
-            <span>opacity: <span className="text-foreground">{debugInfo?.meshOpacity.toFixed(2) ?? '—'}</span></span>
-            <span>color: <span className="text-foreground">{debugInfo?.meshColor ?? '—'}</span></span>
-            <span className="text-muted-foreground">|</span>
-            <span>sil.edges: <span className="text-foreground">{edgeCounts.silhouette}</span></span>
-            <span>feat.edges: <span className="text-foreground">{edgeCounts.feature}</span></span>
-            <span>redraw: <span className="text-foreground">{edgeCounts.lastRedraw || '—'}</span></span>
-            <span className="text-muted-foreground">|</span>
+            <span>
+              feat: <span className={edgeCounts.feature > 0 ? 'text-green-600 font-bold' : 'text-red-600 font-bold'}>{edgeCounts.feature}</span>
+            </span>
+            <span>t: <span className="text-foreground">{edgeCounts.lastRedraw || '—'}</span></span>
+
+            <span className="text-muted-foreground/40">|</span>
+
+            {/* Layer isolation */}
+            {layerButtons.map(b => (
+              <button
+                key={b.id}
+                className={`px-2 py-0.5 border uppercase text-[9px] ${
+                  layerMode === b.id
+                    ? 'border-foreground text-foreground bg-foreground/10'
+                    : 'border-muted-foreground/30 text-muted-foreground hover:border-foreground'
+                }`}
+                onClick={() => {
+                  setLayerMode(b.id);
+                  setRenderKey(k => k + 1);
+                }}
+              >
+                {b.label}
+              </button>
+            ))}
+
+            <span className="text-muted-foreground/40">|</span>
+
+            {/* Extreme debug styling */}
             <button
-              className="px-2 py-0.5 border border-border hover:border-foreground uppercase"
+              className={`px-2 py-0.5 border uppercase text-[9px] ${
+                debugEdgeMode
+                  ? 'border-red-500 text-red-500 bg-red-500/10'
+                  : 'border-muted-foreground/30 text-muted-foreground hover:border-red-400'
+              }`}
+              onClick={() => {
+                const next = !debugEdgeMode;
+                setDebugEdgeMode(next);
+                setRenderKey(k => k + 1);
+                // Refresh lines in viewport with new debug mode
+                const cam = viewportRef.current?.getCamera();
+                const geo = viewportRef.current?.getGeometry();
+                if (cam && geo) handleExtract();
+              }}
+            >
+              {debugEdgeMode ? 'RED/BLUE ON' : 'RED/BLUE'}
+            </button>
+
+            <span className="text-muted-foreground/40">|</span>
+
+            <button
+              className="px-2 py-0.5 border border-muted-foreground/30 text-muted-foreground hover:border-foreground uppercase"
               onClick={() => { viewportRef.current?.frameMesh(); handleExtract(); }}
             >
-              Frame Mesh
+              Frame+Refresh
             </button>
             <button
-              className="px-2 py-0.5 border border-border hover:border-foreground uppercase"
+              className="px-2 py-0.5 border border-muted-foreground/30 text-muted-foreground hover:border-foreground uppercase"
               onClick={() => { viewportRef.current?.resetCamera(); handleExtract(); }}
             >
               Reset Camera
