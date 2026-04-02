@@ -1,6 +1,7 @@
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { extractEdges, projectEdge } from '@/lib/edgeExtraction';
+import type { Edge } from '@/lib/types';
 import { useStore } from '@/lib/store';
 import { getCanvasDimensions } from '@/lib/exportUtils';
 
@@ -11,19 +12,13 @@ interface PreviewCanvasProps {
 }
 
 function projectVertex(
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-  index: number,
+  px: number, py: number, pz: number,
   meshMatrix: THREE.Matrix4,
   camera: THREE.Camera,
   width: number,
   height: number
 ): { x: number; y: number } {
-  const v = new THREE.Vector4(
-    position.getX(index),
-    position.getY(index),
-    position.getZ(index),
-    1
-  );
+  const v = new THREE.Vector4(px, py, pz, 1);
   v.applyMatrix4(meshMatrix);
   v.applyMatrix4(camera.matrixWorldInverse);
   v.applyMatrix4(
@@ -39,9 +34,28 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { style, composition } = useStore();
 
-  const render = useCallback(() => {
+  // ── EXPENSIVE: edge extraction ──────────────────────────────────────────────
+  // Only recompute when geometry, camera, meshMatrix, or threshold changes.
+  // NOT on every style change (weights, colors, fill mode, etc.)
+  const [edges, setEdges] = useState<Edge[]>([]);
+
+  useEffect(() => {
+    if (!geometry || !camera) {
+      setEdges([]);
+      return;
+    }
+    // extractEdges is the slow operation — runs only when threshold/geometry/camera changes
+    const extracted = extractEdges(geometry, camera, style.smoothAngleThreshold, meshMatrix);
+    setEdges(extracted);
+    // Intentionally EXCLUDING other style props — they don't affect which edges are extracted
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geometry, camera, meshMatrix, style.smoothAngleThreshold]);
+
+  // ── CHEAP: redraw canvas ─────────────────────────────────────────────────────
+  // Uses cached edges. Runs on style changes (weights, colors) without re-extracting.
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !geometry || !camera) return;
+    if (!canvas || !camera) return;
 
     const { width, height } = getCanvasDimensions(
       composition.aspectRatio,
@@ -62,11 +76,10 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
     const ctx = canvas.getContext('2d')!;
     ctx.scale(dpr, dpr);
 
-    // Background — full display
+    // Background
     ctx.fillStyle = style.background;
     ctx.fillRect(0, 0, displayW, displayH);
 
-    // Fit the diagram frame within the display area
     const fitScale = Math.min(displayW / width, displayH / height);
     const offsetX = (displayW - width * fitScale) / 2;
     const offsetY = (displayH - height * fitScale) / 2;
@@ -75,20 +88,31 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
     ctx.translate(offsetX, offsetY);
     ctx.scale(fitScale, fitScale);
 
-    // --- Pass 1: Face fill (project actual triangles, not a rectangle) ---
-    if (style.faceFill === 'solid') {
+    // ── Pass 1: Face fill ──────────────────────────────────────────────────
+    // Preview uses a FAST path: project a capped number of triangles.
+    // The accurate per-triangle fill is reserved for SVG export.
+    if (style.faceFill === 'solid' && geometry) {
       const position = geometry.getAttribute('position');
       const faceCount = position.count / 3;
+      // Cap preview fill at 20K triangles to keep preview responsive
+      const step = faceCount > 20000 ? Math.ceil(faceCount / 20000) : 1;
+
       ctx.fillStyle = style.fillColor;
       ctx.beginPath();
 
-      for (let f = 0; f < faceCount; f++) {
-        const a = projectVertex(position, f * 3,     meshMatrix, camera, width, height);
-        const b = projectVertex(position, f * 3 + 1, meshMatrix, camera, width, height);
-        const c = projectVertex(position, f * 3 + 2, meshMatrix, camera, width, height);
-        // Backface cull: skip faces with negative area (facing away)
+      for (let f = 0; f < faceCount; f += step) {
+        const ax = position.getX(f * 3),     ay = position.getY(f * 3),     az = position.getZ(f * 3);
+        const bx = position.getX(f * 3 + 1), by = position.getY(f * 3 + 1), bz = position.getZ(f * 3 + 1);
+        const cx = position.getX(f * 3 + 2), cy = position.getY(f * 3 + 2), cz = position.getZ(f * 3 + 2);
+
+        const a = projectVertex(ax, ay, az, meshMatrix, camera, width, height);
+        const b = projectVertex(bx, by, bz, meshMatrix, camera, width, height);
+        const c = projectVertex(cx, cy, cz, meshMatrix, camera, width, height);
+
+        // Backface cull
         const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if (cross >= 0) continue;
+
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.lineTo(c.x, c.y);
@@ -97,16 +121,13 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
       ctx.fill('nonzero');
     }
 
-    // --- Pass 2: Extract edges ---
-    const edges = extractEdges(geometry, camera, style.smoothAngleThreshold, meshMatrix);
-
-    // Draw feature edges first (lighter, underneath silhouette)
-    if (style.showFeatureEdges) {
+    // ── Pass 2: Feature edges (lighter, underneath silhouette) ─────────────
+    if (style.showFeatureEdges && edges.length > 0) {
       ctx.strokeStyle = style.strokeColor;
       ctx.lineWidth = style.featureWeight;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.globalAlpha = 0.8;
+      ctx.globalAlpha = 0.75;
       ctx.beginPath();
       for (const edge of edges) {
         if (edge.type !== 'feature') continue;
@@ -115,11 +136,11 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
         ctx.lineTo(p.x2, p.y2);
       }
       ctx.stroke();
-      ctx.globalAlpha = 1.0;
+      ctx.globalAlpha = 1;
     }
 
-    // Draw silhouette edges on top (heavier, full opacity)
-    if (style.showSilhouetteEdges) {
+    // ── Pass 3: Silhouette edges (heaviest, on top) ─────────────────────────
+    if (style.showSilhouetteEdges && edges.length > 0) {
       ctx.strokeStyle = style.strokeColor;
       ctx.lineWidth = style.silhouetteWeight;
       ctx.lineCap = 'round';
@@ -136,21 +157,16 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
 
     ctx.restore();
 
-    // Draw thin frame around diagram area
+    // Thin diagram frame
     ctx.strokeStyle = 'rgba(0,0,0,0.06)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(offsetX, offsetY, width * fitScale, height * fitScale);
+    ctx.strokeRect(offsetX + 0.5, offsetY + 0.5, width * fitScale - 1, height * fitScale - 1);
 
-  }, [geometry, camera, meshMatrix, style, composition]);
+  }, [edges, camera, meshMatrix, style, composition, geometry]);
 
   useEffect(() => {
-    render();
-  }, [render]);
+    draw();
+  }, [draw]);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="w-full h-full"
-    />
-  );
+  return <canvas ref={canvasRef} className="w-full h-full" />;
 }

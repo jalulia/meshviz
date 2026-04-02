@@ -262,12 +262,12 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     geometry.computeVertexNormals();
 
     // Use MeshBasicMaterial — flat, unlit, no shading gradients, no Phong highlights.
-    // This keeps the viewport reading like the diagram, not a 3D render.
+    // Material color/opacity is managed by the update effect below; set neutral defaults here.
     const material = new THREE.MeshBasicMaterial({
-      color: style.faceFill === 'solid' ? style.fillColor : '#f5f5f5',
+      color: '#f0f0f0',
       side: THREE.FrontSide,
       transparent: true,
-      opacity: style.faceFill === 'solid' ? 0.85 : 0.08,
+      opacity: 0.22,  // Visible enough to navigate, subdued enough to read as a diagram reference
     });
 
     const mesh = new THREE.Mesh(geometry, material);
@@ -276,9 +276,14 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     meshRef.current = mesh;
     geometryRef.current = geometry;
 
+    // Apply current style immediately after load
+    const currentStyle = useStore.getState().style;
+    material.color.set(currentStyle.faceFill === 'solid' ? currentStyle.fillColor : '#f0f0f0');
+    material.opacity = currentStyle.faceFill === 'solid' ? 0.85 : 0.22;
+
     useStore.getState().setMeshLoaded(true, name);
     onExtractRequest?.();
-  }, [onExtractRequest, style.faceFill, style.fillColor]);
+  }, [onExtractRequest]);
 
   // Expose loadMesh globally
   useEffect(() => {
@@ -290,8 +295,8 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
   useEffect(() => {
     if (!meshRef.current) return;
     const mat = meshRef.current.material as THREE.MeshBasicMaterial;
-    mat.color.set(style.faceFill === 'solid' ? style.fillColor : '#f5f5f5');
-    mat.opacity = style.faceFill === 'solid' ? 0.85 : 0.08;
+    mat.color.set(style.faceFill === 'solid' ? style.fillColor : '#f0f0f0');
+    mat.opacity = style.faceFill === 'solid' ? 0.85 : 0.22;
     mat.needsUpdate = true;
   }, [style.faceFill, style.fillColor]);
 
