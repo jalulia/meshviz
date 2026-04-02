@@ -9,6 +9,7 @@ interface PreviewCanvasProps {
   geometry: THREE.BufferGeometry | null;
   camera: THREE.Camera | null;
   meshMatrix: THREE.Matrix4;
+  onEdgesExtracted?: (silhouetteCount: number, featureCount: number) => void;
 }
 
 function projectVertex(
@@ -30,7 +31,7 @@ function projectVertex(
   };
 }
 
-export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewCanvasProps) {
+export default function PreviewCanvas({ geometry, camera, meshMatrix, onEdgesExtracted }: PreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { style, composition } = useStore();
 
@@ -47,6 +48,11 @@ export default function PreviewCanvas({ geometry, camera, meshMatrix }: PreviewC
     // extractEdges is the slow operation — runs only when threshold/geometry/camera changes
     const extracted = extractEdges(geometry, camera, style.smoothAngleThreshold, meshMatrix);
     setEdges(extracted);
+    // Report counts to debug panel
+    const sil = extracted.filter(e => e.type === 'silhouette').length;
+    const feat = extracted.filter(e => e.type === 'feature').length;
+    onEdgesExtracted?.(sil, feat);
+    console.log('[PreviewCanvas] Edges extracted:', { silhouette: sil, feature: feat, threshold: style.smoothAngleThreshold });
     // Intentionally EXCLUDING other style props — they don't affect which edges are extracted
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geometry, camera, meshMatrix, style.smoothAngleThreshold]);

@@ -4,17 +4,30 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '@/lib/store';
 
+export interface ViewportDebugInfo {
+  meshLoaded: boolean;
+  triangleCount: number;
+  bboxSize: string;
+  cameraDistance: number;
+  meshOpacity: number;
+  meshVisible: boolean;
+  meshColor: string;
+}
+
 export interface ViewportHandle {
   getCamera: () => THREE.Camera | null;
   getMesh: () => THREE.Mesh | null;
   getMeshMatrix: () => THREE.Matrix4;
   getGeometry: () => THREE.BufferGeometry | null;
   resetCamera: () => void;
+  frameMesh: () => void;
   triggerExtract: () => void;
+  getDebugInfo: () => ViewportDebugInfo;
 }
 
 interface ViewportProps {
   onExtractRequest?: () => void;
+  onDebugInfo?: (info: ViewportDebugInfo) => void;
 }
 
 const CAMERA_PRESETS: Record<string, { position: [number, number, number]; target: [number, number, number] }> = {
@@ -27,7 +40,7 @@ const CAMERA_PRESETS: Record<string, { position: [number, number, number]; targe
   top: { position: [0, 3, 0], target: [0, 0, 0] },
 };
 
-const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }, ref) => {
+const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest, onDebugInfo }, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -48,24 +61,43 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
       : orthoCamRef.current!;
   }, [composition.projection]);
 
+  const frameMeshImpl = useCallback(() => {
+    if (!perspCamRef.current || !orthoCamRef.current || !controlsRef.current) return;
+    const preset = CAMERA_PRESETS[composition.cameraPreset] ?? CAMERA_PRESETS.isometric;
+    perspCamRef.current.position.set(...preset.position);
+    orthoCamRef.current.position.set(...preset.position);
+    controlsRef.current.target.set(0, 0, 0);
+    controlsRef.current.update();
+  }, [composition.cameraPreset]);
+
+  const getDebugInfoImpl = useCallback((): ViewportDebugInfo => {
+    const geo = geometryRef.current;
+    const mesh = meshRef.current;
+    const cam = perspCamRef.current;
+    const mat = mesh?.material as THREE.MeshBasicMaterial | undefined;
+    return {
+      meshLoaded: !!mesh,
+      triangleCount: geo ? geo.getAttribute('position').count / 3 : 0,
+      bboxSize: geo?.boundingBox
+        ? `${geo.boundingBox.max.x.toFixed(2)}×${geo.boundingBox.max.y.toFixed(2)}×${geo.boundingBox.max.z.toFixed(2)}`
+        : 'none',
+      cameraDistance: cam ? cam.position.length() : 0,
+      meshOpacity: mat?.opacity ?? 0,
+      meshVisible: mesh?.visible ?? false,
+      meshColor: `#${mat?.color.getHexString() ?? '000000'}`,
+    };
+  }, []);
+
   useImperativeHandle(ref, () => ({
     getCamera: () => getActiveCamera(),
     getMesh: () => meshRef.current,
     getMeshMatrix: () => meshRef.current?.matrixWorld ?? new THREE.Matrix4(),
     getGeometry: () => geometryRef.current,
-    resetCamera: () => {
-      const preset = CAMERA_PRESETS[composition.cameraPreset] ?? CAMERA_PRESETS.isometric;
-      const persp = perspCamRef.current!;
-      const ortho = orthoCamRef.current!;
-      persp.position.set(...preset.position);
-      ortho.position.set(...preset.position);
-      controlsRef.current?.target.set(...preset.target);
-      controlsRef.current?.update();
-    },
-    triggerExtract: () => {
-      onExtractRequest?.();
-    },
-  }));
+    resetCamera: frameMeshImpl,
+    frameMesh: frameMeshImpl,
+    triggerExtract: () => onExtractRequest?.(),
+    getDebugInfo: getDebugInfoImpl,
+  }), [frameMeshImpl, getDebugInfoImpl, getActiveCamera, onExtractRequest]);
 
   // Setup scene once
   useEffect(() => {
@@ -90,6 +122,9 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     }
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.setSize(w, h, false);
+    // Fixed viewport background — neutral gray, NOT the diagram output color.
+    // The diagram background (style.background) is for the 2D canvas export only.
+    renderer.setClearColor(0xeeeeee, 1);
     rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
@@ -197,12 +232,11 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     }
   }, [composition.showGrid]);
 
-  // Handle mesh background (clear color)
-  useEffect(() => {
-    if (rendererRef.current) {
-      rendererRef.current.setClearColor(style.background === 'transparent' ? 0x000000 : parseInt(style.background.replace('#', '0x')), style.background === 'transparent' ? 0 : 1);
-    }
-  }, [style.background]);
+  // The 3D viewport has its own fixed neutral background — NOT the diagram output background.
+  // style.background is for the 2D diagram export only; tying the viewport to it makes
+  // the mesh invisible when the diagram background is white (mesh at 22% opacity = invisible).
+  // The viewport background is always a neutral gray so the mesh reads clearly at any fill setting.
+  // (No useEffect needed — clear color is set once at renderer init below.)
 
   // Handle resize
   useEffect(() => {
@@ -261,13 +295,16 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     }
     geometry.computeVertexNormals();
 
-    // Use MeshBasicMaterial — flat, unlit, no shading gradients, no Phong highlights.
-    // Material color/opacity is managed by the update effect below; set neutral defaults here.
+    // FIX: Use a contrasting mid-gray (#777777) for the no-fill viewport reference mesh.
+    // The old color (#f0f0f0 at 22% opacity over #eeeeee viewport bg) was effectively invisible.
+    // At #777777 / 35% opacity over the #eeeeee viewport, the shape reads clearly.
+    const currentStyle = useStore.getState().style;
+    const isSolid = currentStyle.faceFill === 'solid';
     const material = new THREE.MeshBasicMaterial({
-      color: '#f0f0f0',
+      color: isSolid ? currentStyle.fillColor : '#777777',
       side: THREE.FrontSide,
       transparent: true,
-      opacity: 0.22,  // Visible enough to navigate, subdued enough to read as a diagram reference
+      opacity: isSolid ? 0.85 : 0.35,
     });
 
     const mesh = new THREE.Mesh(geometry, material);
@@ -276,10 +313,30 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     meshRef.current = mesh;
     geometryRef.current = geometry;
 
-    // Apply current style immediately after load
-    const currentStyle = useStore.getState().style;
-    material.color.set(currentStyle.faceFill === 'solid' ? currentStyle.fillColor : '#f0f0f0');
-    material.opacity = currentStyle.faceFill === 'solid' ? 0.85 : 0.22;
+    // Auto-frame: reset camera to see the loaded mesh.
+    // The mesh is always normalized to ~1 unit max dimension centered at origin,
+    // so the isometric preset at [1.5, 1.5, 1.5] will always frame it.
+    if (perspCamRef.current && orthoCamRef.current && controlsRef.current) {
+      const preset = CAMERA_PRESETS[useStore.getState().composition.cameraPreset] ?? CAMERA_PRESETS.isometric;
+      perspCamRef.current.position.set(...preset.position);
+      orthoCamRef.current.position.set(...preset.position);
+      controlsRef.current.target.set(0, 0, 0);
+      controlsRef.current.update();
+    }
+
+    // Log debug info to console for observability
+    geometry.computeBoundingBox();
+    const bb = geometry.boundingBox!;
+    const bbSize = new THREE.Vector3();
+    bb.getSize(bbSize);
+    console.log('[Viewport] Mesh loaded:', {
+      name,
+      triangles: geometry.getAttribute('position').count / 3,
+      bboxSize: `${bbSize.x.toFixed(3)} × ${bbSize.y.toFixed(3)} × ${bbSize.z.toFixed(3)}`,
+      materialColor: material.color.getHexString(),
+      materialOpacity: material.opacity,
+      cameraPosition: perspCamRef.current?.position.toArray().map(v => v.toFixed(2)),
+    });
 
     useStore.getState().setMeshLoaded(true, name);
     onExtractRequest?.();
@@ -291,14 +348,30 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     return () => { delete (window as unknown as { __loadMesh?: typeof loadMesh }).__loadMesh; };
   }, [loadMesh]);
 
-  // Update mesh material when fill style changes
+  // Update mesh material when fill style changes.
+  // When fill='none', use contrasting mid-gray (#777777 at 35%) — NOT near-white which is invisible.
   useEffect(() => {
     if (!meshRef.current) return;
     const mat = meshRef.current.material as THREE.MeshBasicMaterial;
-    mat.color.set(style.faceFill === 'solid' ? style.fillColor : '#f0f0f0');
-    mat.opacity = style.faceFill === 'solid' ? 0.85 : 0.22;
+    if (style.faceFill === 'solid') {
+      mat.color.set(style.fillColor);
+      mat.opacity = 0.85;
+    } else {
+      mat.color.set('#777777');
+      mat.opacity = 0.35;
+    }
     mat.needsUpdate = true;
+    console.log('[Viewport] Material updated:', { faceFill: style.faceFill, opacity: mat.opacity, color: mat.color.getHexString() });
   }, [style.faceFill, style.fillColor]);
+
+  // Report debug info periodically via callback
+  useEffect(() => {
+    if (!onDebugInfo) return;
+    const interval = setInterval(() => {
+      onDebugInfo(getDebugInfoImpl());
+    }, 500);
+    return () => clearInterval(interval);
+  }, [onDebugInfo, getDebugInfoImpl]);
 
   return (
     <div ref={containerRef} className="w-full h-full relative">

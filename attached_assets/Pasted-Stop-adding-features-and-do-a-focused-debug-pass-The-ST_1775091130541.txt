@@ -1,0 +1,68 @@
+Stop adding features and do a focused debug pass.
+
+The STL previously loaded in an earlier version. In the current version, after the recent rendering changes, the object is often invisible or disappears when I click Apply Diagram Mode. The viewport and grid still render.
+
+I want you to debug this as a rendering/state problem, not as a style problem.
+
+Please investigate these possibilities in order:
+
+1. Mesh visibility
+- Verify whether the STL geometry is successfully loaded and attached to the scene
+- Log triangle count, bounding box, bounding sphere radius, world position, world scale, and material opacity after load
+- Confirm whether the mesh is actually visible in the scene graph when Diagram Mode is applied
+
+2. Camera/framing
+- After load and after Apply Diagram Mode, log:
+  - camera position
+  - camera target
+  - near/far planes
+  - computed fit distance
+  - mesh bounding box center
+- Verify the object is inside the frustum
+- Add a temporary debug button: “Frame Mesh Now”
+- Add a temporary debug button: “Reset Camera + Target”
+
+3. Render layers / draw path
+- Verify whether the base mesh, silhouette edges, and feature edges are each being drawn
+- Add temporary toggles for:
+  - show base mesh only
+  - show feature edges only
+  - show silhouette only
+- Confirm whether Diagram Mode is accidentally hiding the base mesh before edges are available
+
+4. State wiring
+- Verify that the left-side UI controls are still connected to the renderer
+- Specifically test whether changing:
+  - face fill
+  - silhouette on/off
+  - feature edges on/off
+  - threshold
+  actually triggers redraw
+- Check for stale cached edge data or missing invalidation
+
+5. Safe fallback behavior
+- If diagram mode fails to generate valid edges, do not leave the viewport blank
+- Fall back to a visible neutral base mesh with a warning message in the UI
+
+Temporary debugging requirement:
+Add a small debug panel or console logs showing:
+- mesh loaded: true/false
+- triangle count
+- bbox size
+- camera distance
+- base mesh visible: true/false
+- silhouette edges count
+- feature edges count
+- last redraw timestamp
+
+Do not focus on appearance yet.
+First make the object reliably visible and make the renderer state observable.
+
+Before coding:
+briefly tell me which of the three failure modes seems most likely:
+- invisible mesh
+- bad framing/camera
+- broken state/redraw wiring
+
+After coding:
+tell me exactly what the bug was and what evidence proved it.
