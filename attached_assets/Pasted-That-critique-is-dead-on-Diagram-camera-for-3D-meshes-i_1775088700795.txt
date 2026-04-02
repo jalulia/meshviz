@@ -1,0 +1,102 @@
+That critique is dead on. "Diagram camera for 3D meshes" is the product. Let me rewrite it.
+
+Build a single-page browser tool for generating consistent, stylized wireframe diagrams from 3D mesh files. Think of it as a diagram camera — the goal is repeatable, on-brand figure output, not CAD viewing.
+
+MVP
+Input
+
+Drag-and-drop or file picker for STL files (Three.js STLLoader)
+On upload: auto-center geometry, normalize scale to fit frame, weld near-duplicate vertices
+Geometry cleanup controls in a collapsible panel:
+
+Smooth-angle threshold (degrees) — controls which edges are "feature" vs. internal mesh noise
+Ignore tiny disconnected fragments (volume threshold slider)
+Decimate/simplify preview (reduce triangle count for faster iteration — does not affect export)
+
+
+
+Viewport & Composition
+
+Interactive 3D preview: orbit, pan, zoom (OrbitControls)
+Camera mode toggle: perspective / orthographic
+Preset camera angles:
+
+True isometric (35.264° elevation, 45° azimuth)
+Front / side / top orthographic elevations
+Custom — any manually-orbited position
+
+
+Canvas aspect ratio: 1:1, 4:3, 3:2, 16:9, custom, portrait/landscape toggle
+"Lock composition" button freezes the current camera as the export view
+Optional floor grid for spatial reference while composing (never renders in output)
+
+Edge Extraction & Rendering
+From the locked camera view, extract and project edges to 2D.
+Edge types (MVP):
+
+Silhouette/contour edges — the outline of the form against the background
+Feature edges — interior edges where adjacent face normals diverge beyond the smooth-angle threshold
+
+No hidden-edge detection in MVP. Only visible edges render.
+Style controls:
+
+Line weight: independent sliders for silhouette and feature edges (silhouette heavier by default)
+Stroke color: black default, single-color picker (no gradients)
+Face fill: none / flat solid (single value, adjustable from white to mid-gray) / off
+Background: white (#ffffff) or light neutral gray (#f2f2f2), toggle
+
+Presets
+This is the core consistency mechanism.
+
+Style presets save the full combination of: line weights, stroke color, fill, background, angle threshold, edge type toggles
+Camera presets save: camera position/rotation, projection mode, canvas ratio
+Built-in defaults ship with the tool:
+
+"Hero iso" — isometric, medium silhouette, no fill
+"Flat elevation" — front ortho, light fill, thin feature edges
+"Dense wireframe" — low angle threshold, all edges visible, thin uniform weight
+"Sparse feature" — high angle threshold, silhouette + major edges only, heavy weight
+
+
+User can save/name/overwrite custom presets (persisted to localStorage)
+Applying a preset updates all controls instantly
+
+Export
+
+PNG at configurable resolution (1x, 2x, 4x) with fixed margins and consistent object-to-frame scaling
+SVG — clean paths, edges grouped by type (silhouette, feature), no embedded raster data
+Transparent background toggle (for both PNG and SVG)
+Copy SVG to clipboard
+Object alignment within frame: center (default), top, left
+Line width is tied to export dimensions so a 2x PNG has the same visual stroke weight as 1x
+
+UI Design
+
+Light UI shell. Pale gray workspace (#f5f5f5), white canvas area
+Charcoal separators, no drop shadows, no rounded corners, no color accents
+Monospace type throughout for controls and labels
+Left sidebar for controls, collapsible panel sections with minimal disclosure triangles
+Optional focus mode that hides all chrome, showing only the canvas and a small export button
+The tool should look like it belongs next to the diagrams it produces
+
+Technical Constraints
+
+Pure client-side. No server, no backend, no accounts. Single HTML file or minimal static build (Vite is fine)
+Three.js for viewport and mesh processing
+Edge extraction: compute face normals, classify edges by dihedral angle, extract silhouette edges via dot product of face normal with camera view direction
+SVG generation: project 3D edge endpoints through the locked camera's projection matrix to 2D screen coordinates, write as SVG <path> or <line> elements
+Performance target: handle STL files up to ~500K triangles without locking the UI. Use Web Workers for edge extraction if needed
+Presets stored in localStorage as JSON
+
+
+v2
+
+OBJ / GLB support — multi-body files with per-object selection, visibility toggle, solo mode
+Hidden-edge rendering — dashed strokes for occluded edges, depth-buffer occlusion test
+Per-layer SVG groups — visible, hidden, silhouette, fill as separate named groups for Figma/Illustrator editing
+Annotation labels — click to place anchor, monospace uppercase text outside geometry, thin leader line, editable text, included in SVG export
+Vertex markers — toggle open circles at edge intersections
+Batch export — apply a preset across multiple uploaded files, export all as consistently styled figures
+Upload-flow guidance — in-UI instructions for exporting STL from SketchUp and Fusion 360
+Figure numbering — caption-safe margin guides, optional "Fig. N" text in export margin
+Hatched fill — angle + spacing controls as alternative to flat fill

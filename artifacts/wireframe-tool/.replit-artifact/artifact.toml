@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Wireframe Diagram Tool"
+version = "1.0.0"
+id = "artifacts/wireframe-tool"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23051
+
+[services.development]
+run = "pnpm --filter @workspace/wireframe-tool run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/wireframe-tool", "run", "build" ]
+publicDir = "artifacts/wireframe-tool/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23051"
+BASE_PATH = "/"
