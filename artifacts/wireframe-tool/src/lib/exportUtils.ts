@@ -65,6 +65,32 @@ export async function exportToPng(
   link.click();
 }
 
+function projectVertexToSVG(
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  index: number,
+  meshMatrix: THREE.Matrix4,
+  camera: THREE.Camera,
+  contentW: number,
+  contentH: number,
+  margin: number
+): { x: number; y: number } {
+  const v = new THREE.Vector4(
+    position.getX(index),
+    position.getY(index),
+    position.getZ(index),
+    1
+  );
+  v.applyMatrix4(meshMatrix);
+  v.applyMatrix4(camera.matrixWorldInverse);
+  v.applyMatrix4(
+    (camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).projectionMatrix
+  );
+  return {
+    x: ((v.x / v.w + 1) / 2) * contentW + margin,
+    y: ((-v.y / v.w + 1) / 2) * contentH + margin,
+  };
+}
+
 export function buildSVG(
   geometry: THREE.BufferGeometry,
   camera: THREE.Camera,
@@ -80,18 +106,6 @@ export function buildSVG(
 
   const edges = extractEdges(geometry, camera, style.smoothAngleThreshold, meshMatrix);
 
-  // Filter by type visibility
-  const visibleEdges = edges.filter((e) => {
-    if (e.type === 'silhouette' && !style.showSilhouetteEdges) return false;
-    if (e.type === 'feature' && !style.showFeatureEdges) return false;
-    return true;
-  });
-
-  // Project all edges
-  const projected = visibleEdges.map((e) =>
-    projectEdge(e, camera, meshMatrix, contentW, contentH)
-  );
-
   // Scale line widths proportionally
   const baseScale = width / 800;
   const silhouetteW = style.silhouetteWeight * baseScale;
@@ -101,41 +115,61 @@ export function buildSVG(
     ? ''
     : `<rect width="${width}" height="${height}" fill="${style.background}"/>`;
 
-  // Face fill (solid color polygon approximation via background rect if fill is solid)
-  const fillRect =
-    style.faceFill === 'solid'
-      ? `<rect x="${margin}" y="${margin}" width="${contentW}" height="${contentH}" fill="${style.fillColor}" opacity="0.6"/>`
-      : '';
+  // Face fill: project actual triangles, not a rectangle
+  let fillGroup = '';
+  if (style.faceFill === 'solid') {
+    const position = geometry.getAttribute('position');
+    const faceCount = position.count / 3;
+    const polygons: string[] = [];
 
-  // Group silhouette edges
-  const silhouetteLines = visibleEdges
-    .map((e, i) => {
-      if (e.type !== 'silhouette') return '';
-      const p = projected[i];
-      return `<line x1="${(p.x1 + margin).toFixed(2)}" y1="${(p.y1 + margin).toFixed(2)}" x2="${(p.x2 + margin).toFixed(2)}" y2="${(p.y2 + margin).toFixed(2)}"/>`;
-    })
-    .filter(Boolean)
-    .join('\n    ');
+    for (let f = 0; f < faceCount; f++) {
+      const a = projectVertexToSVG(position, f * 3,     meshMatrix, camera, contentW, contentH, margin);
+      const b = projectVertexToSVG(position, f * 3 + 1, meshMatrix, camera, contentW, contentH, margin);
+      const c = projectVertexToSVG(position, f * 3 + 2, meshMatrix, camera, contentW, contentH, margin);
 
-  // Group feature edges
-  const featureLines = visibleEdges
-    .map((e, i) => {
-      if (e.type !== 'feature') return '';
-      const p = projected[i];
-      return `<line x1="${(p.x1 + margin).toFixed(2)}" y1="${(p.y1 + margin).toFixed(2)}" x2="${(p.x2 + margin).toFixed(2)}" y2="${(p.y2 + margin).toFixed(2)}"/>`;
-    })
-    .filter(Boolean)
-    .join('\n    ');
+      // Backface cull
+      const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      if (cross >= 0) continue;
+
+      polygons.push(
+        `<polygon points="${a.x.toFixed(2)},${a.y.toFixed(2)} ${b.x.toFixed(2)},${b.y.toFixed(2)} ${c.x.toFixed(2)},${c.y.toFixed(2)}" fill="${style.fillColor}"/>`
+      );
+    }
+
+    fillGroup = `<g id="fill">\n    ${polygons.join('\n    ')}\n  </g>`;
+  }
+
+  // Feature edges (rendered first — underneath silhouette)
+  const featureLines = style.showFeatureEdges
+    ? edges
+        .filter((e) => e.type === 'feature')
+        .map((e) => {
+          const p = projectEdge(e, camera, meshMatrix, contentW, contentH);
+          return `<line x1="${(p.x1 + margin).toFixed(2)}" y1="${(p.y1 + margin).toFixed(2)}" x2="${(p.x2 + margin).toFixed(2)}" y2="${(p.y2 + margin).toFixed(2)}"/>`;
+        })
+        .join('\n    ')
+    : '';
+
+  // Silhouette edges on top
+  const silhouetteLines = style.showSilhouetteEdges
+    ? edges
+        .filter((e) => e.type === 'silhouette')
+        .map((e) => {
+          const p = projectEdge(e, camera, meshMatrix, contentW, contentH);
+          return `<line x1="${(p.x1 + margin).toFixed(2)}" y1="${(p.y1 + margin).toFixed(2)}" x2="${(p.x2 + margin).toFixed(2)}" y2="${(p.y2 + margin).toFixed(2)}"/>`;
+        })
+        .join('\n    ')
+    : '';
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
   ${bgRect}
-  ${fillRect}
+  ${fillGroup}
+  <g id="feature" stroke="${style.strokeColor}" stroke-width="${featureW.toFixed(2)}" stroke-linecap="round" stroke-opacity="0.8" fill="none">
+    ${featureLines}
+  </g>
   <g id="silhouette" stroke="${style.strokeColor}" stroke-width="${silhouetteW.toFixed(2)}" stroke-linecap="round" fill="none">
     ${silhouetteLines}
-  </g>
-  <g id="feature" stroke="${style.strokeColor}" stroke-width="${featureW.toFixed(2)}" stroke-linecap="round" fill="none">
-    ${featureLines}
   </g>
 </svg>`;
 }

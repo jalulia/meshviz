@@ -261,16 +261,14 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
     }
     geometry.computeVertexNormals();
 
-    const material = new THREE.MeshPhongMaterial({
-      color: 0xe8e8e8,
+    // Use MeshBasicMaterial — flat, unlit, no shading gradients, no Phong highlights.
+    // This keeps the viewport reading like the diagram, not a 3D render.
+    const material = new THREE.MeshBasicMaterial({
+      color: style.faceFill === 'solid' ? style.fillColor : '#f5f5f5',
       side: THREE.FrontSide,
       transparent: true,
-      opacity: 0.0, // We'll render edges ourselves in SVG; show only for viewport reference
+      opacity: style.faceFill === 'solid' ? 0.85 : 0.08,
     });
-
-    // Make it visible in viewport as a shaded preview
-    material.opacity = style.faceFill === 'solid' ? 0.7 : 0.3;
-    material.color.set(style.fillColor);
 
     const mesh = new THREE.Mesh(geometry, material);
     mesh.matrixAutoUpdate = true;
@@ -291,9 +289,9 @@ const Viewport = forwardRef<ViewportHandle, ViewportProps>(({ onExtractRequest }
   // Update mesh material when fill style changes
   useEffect(() => {
     if (!meshRef.current) return;
-    const mat = meshRef.current.material as THREE.MeshPhongMaterial;
-    mat.opacity = style.faceFill === 'solid' ? 0.75 : 0.3;
-    mat.color.set(style.fillColor);
+    const mat = meshRef.current.material as THREE.MeshBasicMaterial;
+    mat.color.set(style.faceFill === 'solid' ? style.fillColor : '#f5f5f5');
+    mat.opacity = style.faceFill === 'solid' ? 0.85 : 0.08;
     mat.needsUpdate = true;
   }, [style.faceFill, style.fillColor]);
 

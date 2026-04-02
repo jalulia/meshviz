@@ -13,13 +13,13 @@ import type {
 } from './types';
 
 const DEFAULT_STYLE: StyleSettings = {
-  silhouetteWeight: 2.0,
-  featureWeight: 0.75,
-  strokeColor: '#1a1a1a',
-  faceFill: 'none',
-  fillColor: '#f0f0f0',
+  silhouetteWeight: 3.0,      // heavy — primary visual element
+  featureWeight: 0.85,        // visible but clearly secondary
+  strokeColor: '#111111',     // near-black for contrast
+  faceFill: 'none',           // diagram-first: no fill by default
+  fillColor: '#efefef',
   background: '#ffffff',
-  smoothAngleThreshold: 30,
+  smoothAngleThreshold: 40,   // raised — avoids triangle soup on curved surfaces
   showFeatureEdges: true,
   showSilhouetteEdges: true,
 };
@@ -47,13 +47,14 @@ const BUILT_IN_PRESETS: StylePreset[] = [
     name: 'Hero Iso',
     builtIn: true,
     style: {
-      silhouetteWeight: 2.5,
-      featureWeight: 0.75,
-      strokeColor: '#1a1a1a',
+      // Strong silhouette, visible feature edges, no fill — publication-ready default
+      silhouetteWeight: 3.0,
+      featureWeight: 0.85,
+      strokeColor: '#111111',
       faceFill: 'none',
-      fillColor: '#f0f0f0',
+      fillColor: '#efefef',
       background: '#ffffff',
-      smoothAngleThreshold: 30,
+      smoothAngleThreshold: 40,
       showFeatureEdges: true,
       showSilhouetteEdges: true,
     },
@@ -63,13 +64,14 @@ const BUILT_IN_PRESETS: StylePreset[] = [
     name: 'Flat Elevation',
     builtIn: true,
     style: {
-      silhouetteWeight: 1.5,
-      featureWeight: 0.5,
-      strokeColor: '#1a1a1a',
+      // Orthographic diagram style: light fill, thin features, heavy contour
+      silhouetteWeight: 2.5,
+      featureWeight: 0.6,
+      strokeColor: '#111111',
       faceFill: 'solid',
-      fillColor: '#efefef',
-      background: '#f2f2f2',
-      smoothAngleThreshold: 25,
+      fillColor: '#f0f0f0',
+      background: '#f7f7f7',
+      smoothAngleThreshold: 35,
       showFeatureEdges: true,
       showSilhouetteEdges: true,
     },
@@ -79,13 +81,14 @@ const BUILT_IN_PRESETS: StylePreset[] = [
     name: 'Dense Wireframe',
     builtIn: true,
     style: {
-      silhouetteWeight: 0.75,
+      // Low threshold — shows all structural edges, thin + uniform weight
+      silhouetteWeight: 1.2,
       featureWeight: 0.5,
-      strokeColor: '#1a1a1a',
+      strokeColor: '#111111',
       faceFill: 'none',
       fillColor: '#f0f0f0',
       background: '#ffffff',
-      smoothAngleThreshold: 5,
+      smoothAngleThreshold: 10,
       showFeatureEdges: true,
       showSilhouetteEdges: true,
     },
@@ -95,13 +98,48 @@ const BUILT_IN_PRESETS: StylePreset[] = [
     name: 'Sparse Feature',
     builtIn: true,
     style: {
-      silhouetteWeight: 3.0,
-      featureWeight: 1.25,
-      strokeColor: '#1a1a1a',
+      // High threshold — only major creases + outline, heavy linework
+      silhouetteWeight: 4.0,
+      featureWeight: 1.5,
+      strokeColor: '#0d0d0d',
       faceFill: 'none',
       fillColor: '#f0f0f0',
       background: '#ffffff',
-      smoothAngleThreshold: 50,
+      smoothAngleThreshold: 60,
+      showFeatureEdges: true,
+      showSilhouetteEdges: true,
+    },
+  },
+  {
+    id: 'filled-diagram',
+    name: 'Filled Diagram',
+    builtIn: true,
+    style: {
+      // Silhouette + light fill, no feature edges — cleanest read
+      silhouetteWeight: 3.5,
+      featureWeight: 0.6,
+      strokeColor: '#111111',
+      faceFill: 'solid',
+      fillColor: '#ebebeb',
+      background: '#ffffff',
+      smoothAngleThreshold: 45,
+      showFeatureEdges: false,
+      showSilhouetteEdges: true,
+    },
+  },
+  {
+    id: 'gray-ground',
+    name: 'Gray Ground',
+    builtIn: true,
+    style: {
+      // Tonal — gray background, near-black stroke, faint fill
+      silhouetteWeight: 2.5,
+      featureWeight: 0.75,
+      strokeColor: '#1a1a1a',
+      faceFill: 'solid',
+      fillColor: '#e0e0e0',
+      background: '#f2f2f2',
+      smoothAngleThreshold: 40,
       showFeatureEdges: true,
       showSilhouetteEdges: true,
     },

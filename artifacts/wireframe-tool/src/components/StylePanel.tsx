@@ -3,6 +3,18 @@ import { useStore } from '@/lib/store';
 import PanelSection from './PanelSection';
 import SliderRow from './SliderRow';
 
+const DIAGRAM_MODE = {
+  silhouetteWeight: 3.0,
+  featureWeight: 0.85,
+  strokeColor: '#111111',
+  faceFill: 'none' as const,
+  fillColor: '#efefef',
+  background: '#ffffff',
+  smoothAngleThreshold: 40,
+  showFeatureEdges: true,
+  showSilhouetteEdges: true,
+};
+
 export default function StylePanel() {
   const { style, setStyle, stylePresets, applyStylePreset, saveStylePreset, deleteStylePreset } = useStore();
   const [newPresetName, setNewPresetName] = useState('');
@@ -10,6 +22,18 @@ export default function StylePanel() {
 
   return (
     <>
+      <PanelSection title="Diagram Mode">
+        <button
+          className="w-full text-[10px] font-bold px-2 py-1.5 bg-foreground text-background tracking-widest hover:opacity-80 transition-opacity"
+          onClick={() => setStyle(DIAGRAM_MODE)}
+        >
+          APPLY DIAGRAM MODE
+        </button>
+        <p className="mt-1.5 text-[9px] text-muted-foreground leading-tight">
+          Silhouette-first · no fill · threshold 40° · publication defaults
+        </p>
+      </PanelSection>
+
       <PanelSection title="Style Presets">
         <div className="space-y-1">
           {stylePresets.map((preset) => (
